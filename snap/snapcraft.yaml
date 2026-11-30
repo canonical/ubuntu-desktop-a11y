@@ -16,29 +16,26 @@ issues: https://github.com/canonical/ubuntu-desktop-a11y/issues
 website: https://github.com/canonical/ubuntu-desktop-a11y
 summary: Accessibility provider snap (AT-SPI bus, Orca, speech-dispatcher)
 description: |
-  Spike 1 of the thin-line accessibility work: one strictly confined
-  accessibility provider on the STOCK core26 base, implementing the
-  T11 design review (notes/todo/a11y-work/T11-thin-a11y-design-review.txt
-  sections 2-4).
+  Accessibility provider for Ubuntu Core Desktop: the AT-SPI
+  accessibility bus, the Orca screen reader and the speech-dispatcher
+  speech backend in one strictly confined snap on the stock core26
+  base.
 
-  Three apps in one snap (socket/label relationships are the unproven
-  boundary, so the payload is not split):
+  Three apps in one snap:
 
-    bus                at-spi-bus-launcher owning org.a11y.Bus on the
-                       session bus (dbus slot + activates-on). It spawns
-                       its own private accessibility dbus-daemon and
-                       activates at-spi2-registryd from staged config;
-                       nothing here is hand-orchestrated.
-    orca               screen reader with the python3/gi/typelib stack.
-    speech-dispatcher  snapd socket-activated user speech daemon with
-                       the espeak-ng output module; audio goes to the
+    bus                owns org.a11y.Bus on the session bus and runs
+                       the private accessibility bus, with AppArmor
+                       mediation required, plus the at-spi2-registryd
+                       activated from it.
+    orca               the screen reader, with its Python/gi, typelib
+                       and speech client stack.
+    speech-dispatcher  socket-activated user speech daemon using the
+                       espeak-ng output module; audio goes to the
                        pipewire snap via the audio-playback plug.
 
-  Staging regular debs (stage-packages) is normal snap packaging; the
-  fat/thin staging restriction the project enforces is base-snap
-  specific (T10) and does not apply here. This snap is meant to be
-  image-seeded with its connections established before the session
-  starts (T11 review section 6).
+  The snap is image-seeded as the single accessibility provider of the
+  desktop image, with its interface connections made at image
+  assembly.
 # grade flipped to "stable" at the start of the shipping phase (T29
 # C13 release hygiene, T40): T11 gates 1-8 ALL pass on the thin line
 # as of 2026-11-16 (gate 8 = the owner's live human session). The

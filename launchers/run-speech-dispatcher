@@ -29,7 +29,7 @@ esac
 # ($XDG_RUNTIME_DIR/pulse/native) is exactly the path confinement
 # breaks. If the slot snap is ever renamed/sideloaded under a different
 # instance name, this path breaks loudly (connection refused -> speechd
-# audio init fails). SEE README "Spike questions" #6: needs a snapd
+# audio init fails). SEE README "Known limitations": needs a snapd
 # mechanism (e.g. an interface-provided env var) to be robust.
 real_rt="${XDG_RUNTIME_DIR%/snap.*}"
 export PULSE_SERVER="unix:${real_rt}/snap.pipewire/pulse/native"

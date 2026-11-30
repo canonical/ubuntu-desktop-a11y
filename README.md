@@ -1,104 +1,146 @@
 # ubuntu-desktop-a11y
 
-Snapped accessibility provider for Ubuntu Core Desktop — **Spike 1**
-(build + pack + static verification only; no VM work).
+A strictly confined snap providing the accessibility stack for Ubuntu
+Core Desktop: the AT-SPI accessibility bus, the Orca screen reader and
+the speech-dispatcher backend, all on the stock `core26` base.
 
-Implements the T11 design review
-(`notes/todo/a11y-work/T11-thin-a11y-design-review.txt`, sections 2–4):
-one strictly confined snap on the **stock `core26` base** (that is the
-point — NOT `core26-desktop`) carrying the whole accessibility payload
-that the fat base used to stage, split into three apps in one snap:
+The snap is the image's single `org.a11y.Bus` provider, so the greeter,
+the first-boot wizard and the user session all reach one accessibility
+bus.
+
+Status: shipping with the GNOME variant on the `desktop/26` branch. CI
+builds it for amd64 and arm64 and publishes the result as rolling
+assets on the `desktop-26-latest` release; the image seeds it and the
+snap is never uploaded to the Snap Store. The end-to-end behaviour of
+the chain (greeter announcement, wizard speech, login handover) is
+documented in the image repository:
+
+https://github.com/canonical/ubuntu-core-desktop/blob/desktop/26/docs/accessibility.md
+
+## What it provides
 
 | App | Payload | Wiring |
 |---|---|---|
-| `bus` | `at-spi2-core`: `at-spi-bus-launcher`, `at-spi2-registryd`, `accessibility.conf`, `accessibility-services/` | `daemon: dbus`, `daemon-scope: user`, `activates-on: [dbus-a11y]`; snapd generates the session-bus activation file for `org.a11y.Bus` (no base-rootfs service file) |
-| `orca` | `orca` + python3/gi + typelibs + brlapi/louis bindings (no `brltty` daemon — separate privilege domain per T11 §2) | plain app; `a11y-bus-client` dbus plug to our own `org.a11y.Bus` slot; `SPEECHD_ADDRESS` points at the same-snap speechd socket |
-| `speech-dispatcher` | `speech-dispatcher` + `speech-dispatcher-espeak-ng` + `espeak-ng-data` | `daemon: simple`, `daemon-scope: user`, snapd socket-activated (`$XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock`, matching the deb's own user socket unit); `audio-playback` plug for the pipewire snap |
+| `bus` | `at-spi2-core`: `at-spi-bus-launcher`, `at-spi2-registryd`, `accessibility.conf`, `accessibility-services/` | `daemon: dbus`, user scope, activated by `org.a11y.Bus`; owns the `dbus-a11y` slot and runs the private accessibility bus exposed through the `accessibility-provider` slot |
+| `orca` | Orca plus the python3/gi, typelib and brlapi/louis bindings (no `brltty` daemon) | plain app, started by the session; client of the snap's own bus (`a11y-bus-client`) and holder of the `reader` role |
+| `speech-dispatcher` | `speech-dispatcher`, the espeak-ng output module and `espeak-ng-data` | `daemon: simple`, user scope, socket-activated at `$XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock`; audio leaves through `audio-playback` to the pipewire snap |
 
-## Why stage-packages is fine here
+Braille is a separate privilege domain: the Python bindings ship because
+Orca imports them, but there is no `brltty` daemon and braille output is
+disabled by default (see Known limitations).
 
-Staging regular debs is **normal snap packaging**. The "fat/thin"
-staging restriction this project enforces (T10) is **base-snap
-specific**: `core-base-desktop`'s `desktop-payload-debs` part exists to
-keep the *base* rootfs thin and must not grow a dependency closure.
-A strictly confined application snap like this one is a consumer, not
-the base; its staged closure is confined to the snap's mount namespace
-and does not touch the base rootfs contract.
+## Image integration
 
-## Build
+The snap is seeded into the image and its connections are baked at
+image assembly, so nothing has to be connected by hand on a shipped
+system. Every edge is required, because `dbus` slots are
+deny-auto-connection and the same-snap edges are wired explicitly:
+
+| Plug | Slot | Purpose |
+|---|---|---|
+| `ubuntu-desktop-a11y:a11y-bus-client` | `ubuntu-desktop-a11y:dbus-a11y` | Orca calls `GetAddress` on the snap's own `org.a11y.Bus` |
+| `ubuntu-desktop-a11y:reader` | `ubuntu-desktop-a11y:accessibility-provider` | the reader-role grant set for the private bus |
+| `ubuntu-desktop-session:dbus-a11y-bus-client` | `ubuntu-desktop-a11y:dbus-a11y` | lets the confined session shell call `GetAddress` |
+| `ubuntu-desktop-a11y:wayland-client` | `ubuntu-desktop-session:wayland` | the reader's display connection |
+| `ubuntu-desktop-a11y:x11` | `ubuntu-desktop-session:x11` | Xwayland display in the greeter and wizard sessions |
+| `ubuntu-desktop-a11y:audio-playback` | `pipewire:audio-playback` | speech output |
+| `ubuntu-desktop-a11y:desktop-legacy` | `system:desktop-legacy` | stock AT-SPI client rules for the reader |
+
+On a development image the edges can be made manually with the same
+`snap connect <plug> <slot>` pairs.
+
+## Enabling and running the reader
+
+The preference authority is the standard GNOME setting
+(`org.gnome.desktop.a11y.applications screen-reader-enabled`), stored
+in the session's dconf. When it is on, the session's
+`gsd-a11y-settings` starts the reader through the image's
+`orca.service` adapter (`/snap/bin/ubuntu-desktop-a11y.orca`). In the
+first-boot wizard the reader is started with Super+Alt+S instead.
+
+For debugging, the reader also runs directly from inside a desktop
+session:
+
+    snap run ubuntu-desktop-a11y.orca
+
+## Build and release
 
     snapcraft pack
 
-(Uses the project's snapcraft snap and its LXD build instance, as in
-the other desktop repos. No `go-build` wrapper for this spike per
-tasking; add one following `notes/library/dev-branch-conventions.txt`
-only if this graduates past spike status.)
+Run it from the repository root; the recipe lives in
+`snap/snapcraft.yaml`. The build uses the LXD backend and needs a
+version of snapcraft that understands `core26` (CI tracks the edge
+channel). The committed version is a working default; CI stamps
+`<UTC date>+git<sha>` on the runner before building.
 
-## Layout choices (compiled-in path surgery, no patches)
+Pushing to `desktop/26` (or running the workflow manually) builds
+amd64 on `ubuntu-26.04` and arm64 natively on `ubuntu-26.04-arm`,
+normalizes the artifacts to `ubuntu-desktop-a11y.snap` and
+`ubuntu-desktop-a11y-arm64.snap`, and replaces both on the rolling
+`desktop-26-latest` release, which is where the image build downloads
+them from.
 
-`at-spi-bus-launcher` (2.60.4, verified via `strings` on the deb):
-- passes `--config-file=/usr/share/defaults/at-spi2/accessibility.conf`
-  (after checking `/etc/at-spi2/`, which neither base nor snap ship) →
-  **layout bind** `/usr/share/defaults/at-spi2` → `$SNAP/...`;
-- the config's `<servicedir>` is
-  `/usr/share/dbus-1/accessibility-services` → **layout bind**;
-- registry activation execs `/usr/libexec/at-spi2-registryd` →
-  **layout symlink** (no conflict: core26 rev 750 ships none of these
-  paths);
-- the private bus daemon is `/usr/bin/dbus-daemon` (the launcher's
-  compiled-in fallback; the preferred `/usr/bin/dbus-broker-launch` is
-  NOT in core26 and dbus-broker has no AppArmor mediation) → **no
-  layout**: core26 ships the binary and the strict AppArmor template
-  already grants it `ixr`
-  (`snapd/interfaces/apparmor/template.go:566`); a symlink layout would
-  fail anyway — `snap-update-ns` refuses to replace an existing base
-  file (`cmd/snap-update-ns/change.go:187`).
+## Repository layout
 
-`libespeak-ng` resolves its data at
-`/usr/lib/<triplet>/espeak-ng-data` → **layout bind** + `ESPEAK_DATA_PATH`
-env fallback in the speechd wrapper.
+    snap/snapcraft.yaml   recipe: parts, layouts, plugs/slots, apps
+    launchers/            app wrappers, speechd supervisor, sem shim
+    .github/workflows/    multi-arch build and release workflow
 
-## Socket placement deviation (spike question, not a decision)
+## Packaging notes
 
-The launcher derives the a11y socket dir from `g_get_user_runtime_dir()`;
-inside a strict snap that is the **snap-private** runtime dir
-`/run/user/<uid>/snap.ubuntu-desktop-a11y/at-spi` (granted to same-snap
-apps by `template.go:393-394`), not the conventional
-`/run/user/<uid>/at-spi`. Per tasking and T11 §3 this spike **does not
-fight it**: same-snap clients (orca) discover the address dynamically
-via `GetAddress` and the private path is inside their own runtime dir.
-External-client policy is gate work regardless. T13 must record what
-the launcher actually did at runtime.
+The reasoning behind each choice is kept next to the code — in
+`snap/snapcraft.yaml` and the `launchers/` headers. What matters when
+changing the snap:
 
-## Known spike questions for T13 (runtime)
+- **Stock base.** The base is stock `core26`, deliberately not
+  `core26-desktop`. Staging regular debs is normal application-snap
+  packaging; the staged closure stays inside this snap's mount
+  namespace and does not grow the base.
+- **Layouts.** The staged binaries carry absolute paths from their
+  Debian packaging (the at-spi2 config and service dirs, the registry
+  daemon, speechd's config/modules/locale trees, `espeak-ng-data`, XKB
+  data, and an extended `nsswitch.conf` via `bind-file`). Layouts
+  re-point those paths inside the snap's namespace; each entry has its
+  conflict check recorded in the recipe.
+- **Private bus.** `at-spi-bus-launcher` spawns its own `dbus-daemon`
+  on the conventional `/run/user/<uid>/at-spi` path and accepts clients
+  there. The staged `accessibility.conf` gains
+  `<apparmor mode="required"/>`, so the bus refuses to start rather
+  than come up unmediated, and the registry activation file carries
+  `AssumedAppArmorLabel` so activation checks work.
+- **Uid resolution.** The confined bus daemon resolves peers through
+  NSS. `core26`'s `nsswitch.conf` lists only `files extrausers`, which
+  cannot resolve the wizard's transient uid, so the snap ships an
+  extended chain (`systemd` added) and stages `libnss-systemd` as well
+  as `libnss-extrausers`.
+- **Speech.** The daemon is socket-activated by snapd. Its main process
+  is a supervisor that probes the socket and SIGKILLs and respawns a
+  wedged server, because `restart-condition: on-failure` can only see a
+  server that exits. `espeak-ng` is the explicit default output module;
+  `sd_dummy` ships with an `LD_PRELOAD` `sem_open` shim so it survives
+  the strict template's snap-scoped `/dev/shm`.
+- **Refresh.** Both daemons use `refresh-mode: endure`, so a mid-session
+  refresh does not stop the bus or the speech server under running
+  applications.
 
-1. Does `GetAddress` activation actually start
-   `snap.ubuntu-desktop-a11y.bus.service`, and does the launcher
-   register `org.a11y.Bus` on the session bus under its AppArmor label?
-2. Does the private bus come up as `<type>accessibility</type>` with
-   registry activation succeeding inside the namespace (layouts +
-   `ixr` base dbus-daemon)?
-3. Do same-snap clients (orca) connect to the private bus at
-   `$XDG_RUNTIME_DIR/at-spi/bus` and to speechd at
-   `$XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock`?
-4. Does speechd's socket activation work under snapd's generated units
-   (sd_listen_fds path), and does `PULSE_SERVER` at
-   `/run/user/<uid>/snap.pipewire/pulse/native` produce audible output
-   with `audio-playback` connected to the pipewire snap?
-5. Where does the launcher actually place the socket, and what does the
-   session-bus-side client policy need for external (other-snap)
-   readers?
-6. (T20/I4) `PULSE_SERVER` hard-codes the pipewire slot's instance name
-   (`snap.pipewire`) in `bin/run-speech-dispatcher`. The audio-playback
-   connected-plug grant is parameterized with the slot snap's instance
-   name (`audio_playback.go:182`), but snapd exposes no env/metadata
-   carrying it to the plug side, and libpulse's default discovery path
-   is exactly what confinement breaks. Needs a snapd mechanism (e.g. an
-   interface-exported env var naming the slot instance) before this
-   snap can tolerate a renamed/sideloaded pipewire instance.
+## Known limitations
 
-## Not in scope (post-spike, per T11)
+- `PULSE_SERVER` in `launchers/run-speech-dispatcher` hard-codes the
+  `snap.pipewire` instance name. The `audio-playback` grant is
+  generated from the slot snap's instance name, but snapd exposes no
+  environment or metadata naming it to the plug side, so a renamed or
+  sideloaded pipewire instance breaks audio until snapd provides such a
+  mechanism.
+- Exactly one reader snap can hold the reader role. The AppArmor policy
+  has no way to express "any label with a reader grant", so third-party
+  reader snaps are denied at the shared read surfaces today.
+- The snap is image-seeded only. It is not published to the Snap Store,
+  so a plain `snap install` is not a supported way to get it.
+- Braille hardware output is out of scope: no `brltty` daemon is
+  shipped and Orca's braille support is disabled through a compiled
+  schema default. A user setting can still re-enable it per session.
 
-Lifecycle integration (gsd-a11y-settings targeting
-`snap.ubuntu-desktop-a11y.orca.service`), braille hardware, external
-client policy, image seeding guards, migration of the fat fallback.
+## License
+
+GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause, matching the
+staged packages.
