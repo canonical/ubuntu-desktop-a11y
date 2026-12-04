@@ -125,12 +125,10 @@ changing the snap:
 
 ## Known limitations
 
-- `PULSE_SERVER` in `launchers/run-speech-dispatcher` hard-codes the
-  `snap.pipewire` instance name. The `audio-playback` grant is
-  generated from the slot snap's instance name, but snapd exposes no
-  environment or metadata naming it to the plug side, so a renamed or
-  sideloaded pipewire instance breaks audio until snapd provides such a
-  mechanism.
+- The speech-dispatcher launcher points `PULSE_SERVER` at
+  `/run/user/<uid>/pulse/native`. It requires PipeWire to bind its
+  PulseAudio socket in the host user runtime directory and snapd's Core
+  `audio-playback` policy to grant access to that path.
 - Exactly one reader snap can hold the reader role. The AppArmor policy
   has no way to express "any label with a reader grant", so third-party
   reader snaps are denied at the shared read surfaces today.
