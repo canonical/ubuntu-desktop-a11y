@@ -622,6 +622,18 @@ parts:
         --disable-doc
       make -j"$(nproc)"
       make install DESTDIR="${CRAFT_PART_INSTALL}"
+      # AM_PATH_PYTHON installs into /usr/lib/python3.14/site-packages in
+      # this build environment; the snap and run-orca expect Debian's
+      # /usr/lib/python3/dist-packages.
+      for site in "${CRAFT_PART_INSTALL}"/usr/lib/python3.*/site-packages; do
+        [ -d "${site}" ] || continue
+        install -d "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages"
+        cp -a "${site}/." "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/"
+        rm -rf "${site}"
+        rmdir "$(dirname "${site}")" 2>/dev/null || true
+      done
+      find "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages" \
+        -type d -name __pycache__ -prune -exec rm -rf {} +
       # Keep only the runtime payload that the staged debs used to
       # provide. libspeechd-module0 stays staged from Resolute (design),
       # so drop the source-built copy and all dev files.
