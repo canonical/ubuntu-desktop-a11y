@@ -458,6 +458,7 @@ parts:
         -Ddocs=false \
         -Dintrospection=enabled \
         -Dx11=enabled \
+        -Dgtk2_atk_adaptor=false \
         -Ddefault_bus=dbus-daemon \
         -Ddbus_daemon=/usr/bin/dbus-daemon \
         -Dpython.purelibdir=/usr/lib/python3/dist-packages \
@@ -466,7 +467,7 @@ parts:
       DESTDIR="${CRAFT_PART_INSTALL}" meson install --no-rebuild -C "${build}"
       # Runtime payload only, matching the removed at-spi2-core and
       # gir1.2-atspi-2.0 packages: drop headers, static archives, .so
-      # development symlinks, pkg-config and GIR XML.
+      # development symlinks, pkg-config, GIR XML and bytecode.
       rm -rf "${CRAFT_PART_INSTALL}/usr/include" \
              "${CRAFT_PART_INSTALL}/usr/share/gir-1.0" \
              "${CRAFT_PART_INSTALL}/usr/share/doc" \
@@ -476,7 +477,14 @@ parts:
       find "${CRAFT_PART_INSTALL}/usr/lib/${triplet}" -maxdepth 1 \
         \( -name '*.a' -o -name '*.la' \
            -o -name 'libatk-1.0.so' -o -name 'libatspi.so' \
-           -o -name 'libatk-bridge.so' \) -delete
+           -o -name 'libatk-bridge.so' -o -name 'libatk-bridge-2.0.so' \) -delete
+      find "${CRAFT_PART_INSTALL}/usr/lib/python3" -type d \
+        -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
+      find "${CRAFT_PART_INSTALL}/usr/libexec" -maxdepth 1 -type f \
+        -exec strip --strip-unneeded {} +
+      find "${CRAFT_PART_INSTALL}/usr/lib/${triplet}" -maxdepth 1 -type f \
+        \( -name 'libatk*.so.*' -o -name 'libatspi*.so.*' \) \
+        -exec strip --strip-unneeded {} +
       test -x "${CRAFT_PART_INSTALL}/usr/libexec/at-spi-bus-launcher"
       test -x "${CRAFT_PART_INSTALL}/usr/libexec/at-spi2-registryd"
       test -f "${CRAFT_PART_INSTALL}/usr/share/defaults/at-spi2/accessibility.conf"
@@ -556,6 +564,7 @@ parts:
         -maxdepth 1 -name 'libespeak-ng.so.1.*' | head -n 1)"
       test -n "${so}"
       grep -aq "/usr/lib/${triplet}/espeak-ng-data" "${so}"
+      strip --strip-unneeded "${so}"
     stage:
       - -usr/share/doc
       - -usr/share/man
@@ -658,10 +667,23 @@ parts:
             "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_festival" \
             "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_cicero" \
             "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_openjtalk"
+      rm -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/speech-dispatcher/"*.a \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/speech-dispatcher/"*.la
       if [ -f "${CRAFT_PART_INSTALL}/usr/lib/systemd/system/speech-dispatcherd.service" ]; then
         ln -sfn speech-dispatcherd.service \
           "${CRAFT_PART_INSTALL}/usr/lib/systemd/system/speech-dispatcher.service"
       fi
+      for f in "${CRAFT_PART_INSTALL}/usr/bin/speech-dispatcher" \
+               "${CRAFT_PART_INSTALL}/usr/bin/spd-say" \
+               "${CRAFT_PART_INSTALL}/usr/bin/spdsend"; do
+        strip --strip-unneeded "${f}"
+      done
+      find "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules" \
+        -maxdepth 1 -type f -exec strip --strip-unneeded {} +
+      find "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/speech-dispatcher" \
+        -maxdepth 1 -type f -name '*.so' -exec strip --strip-unneeded {} +
+      find "${CRAFT_PART_INSTALL}/usr/lib/${triplet}" -maxdepth 1 \
+        -type f -name 'libspeechd.so.2.*' -exec strip --strip-unneeded {} +
       test -x "${CRAFT_PART_INSTALL}/usr/bin/speech-dispatcher"
       test -x "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_dummy"
       test -x "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_espeak-ng"
@@ -728,6 +750,8 @@ parts:
       # cache so it cannot collide with the final gschemas.compiled.
       rm -f "${CRAFT_PART_INSTALL}/usr/share/glib-2.0/schemas/gschemas.compiled" \
             "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/icon-theme.cache"
+      find "${CRAFT_PART_INSTALL}/usr/lib/python3" -type d \
+        -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
       test -x "${CRAFT_PART_INSTALL}/usr/bin/orca"
       test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/orca/orca.py"
       test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/orca/orca_platform.py"
@@ -933,8 +957,9 @@ parts:
       - libsonic0
       - libxtst6
       - libxres1
-      - libsystemd0
-      - libdbus-1-3
+      # libdbus-1-3 and libsystemd0 come from the core26 base; listing
+      # them here would bypass snapcraft's base-package filtering and
+      # stage a second copy.
       # T13 finding: the staged pulse audio output plugin dlopens
       # libpulsecommon-<ver>.so, which ships with libpulse0 (not staged
       # before); without it the espeak-ng module dies at audio init
