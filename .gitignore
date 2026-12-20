@@ -5,3 +5,7 @@
 *.snap
 __pycache__/
 *.pyc
+
+# Staged upstream lockfile/patches directory copied in by build-snap.sh
+# --upstream-lock-dir; generated at build time, never committed.
+upstream/

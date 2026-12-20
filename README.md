@@ -84,7 +84,15 @@ them from.
 
     snap/snapcraft.yaml   recipe: parts, layouts, plugs/slots, apps
     launchers/            app wrappers, speechd supervisor, sem shim
+    scripts/              build-time helpers (lockfile source fetcher)
+    patches/              carried upstream patches (espeak-ng)
     .github/workflows/    multi-arch build and release workflow
+
+On the `desktop/upstream-stable` branch, `at-spi2-core`, `orca`,
+`speech-dispatcher`, `espeak-ng` and `xkeyboard-config` are built from
+upstream sources pinned by `upstream/gnome-build-meta.lock.json`. That
+directory is staged at build time by `build-snap.sh --source-branch` and
+is not committed; the recipe reads it through `scripts/fetch-upstream.py`.
 
 ## Packaging notes
 

@@ -416,7 +416,357 @@ parts:
       rm -f "$CRAFT_PART_INSTALL/sem-snap-shim.c"
       test -s "$CRAFT_PART_INSTALL/lib/sem-snap-shim.so"
 
+  # --- upstream-stable source builds -----------------------------------
+  # These parts replace the Resolute packages that used to be staged in
+  # a11y-stack. Sources come from the lockfile staged by build-snap.sh at
+  # $CRAFT_PROJECT_DIR/upstream/gnome-build-meta.lock.json, so the recipe
+  # follows the selected gnome-build-meta manifest instead of the archive.
+  at-spi2-core:
+    plugin: nil
+    build-packages:
+      - build-essential
+      - ca-certificates
+      - curl
+      - git
+      - gobject-introspection
+      - gir1.2-freedesktop-dev
+      - gir1.2-glib-2.0-dev
+      - libdbus-1-dev
+      - libglib2.0-dev
+      - libsystemd-dev
+      - libx11-dev
+      - libxi-dev
+      - libxml2-dev
+      - libxres-dev
+      - libxtst-dev
+      - meson
+      - ninja-build
+      - pkgconf
+      - python3
+    override-build: |
+      set -eu
+      triplet="${CRAFT_ARCH_TRIPLET_BUILD_FOR}"
+      src="${CRAFT_PART_BUILD}/src"
+      build="${CRAFT_PART_BUILD}/build"
+      rm -rf "${src}" "${build}"
+      python3 "${CRAFT_PROJECT_DIR}/scripts/fetch-upstream.py" \
+        at-spi2-core "${src}"
+      meson setup "${build}" "${src}" \
+        --prefix=/usr \
+        --libdir="lib/${triplet}" \
+        --libexecdir=libexec \
+        -Ddocs=false \
+        -Dintrospection=enabled \
+        -Dx11=enabled \
+        -Ddefault_bus=dbus-daemon \
+        -Ddbus_daemon=/usr/bin/dbus-daemon \
+        -Dpython.purelibdir=/usr/lib/python3/dist-packages \
+        -Dpython.platlibdir=/usr/lib/python3/dist-packages
+      meson compile -C "${build}"
+      DESTDIR="${CRAFT_PART_INSTALL}" meson install --no-rebuild -C "${build}"
+      # Runtime payload only, matching the removed at-spi2-core and
+      # gir1.2-atspi-2.0 packages: drop headers, static archives, .so
+      # development symlinks, pkg-config and GIR XML.
+      rm -rf "${CRAFT_PART_INSTALL}/usr/include" \
+             "${CRAFT_PART_INSTALL}/usr/share/gir-1.0" \
+             "${CRAFT_PART_INSTALL}/usr/share/doc" \
+             "${CRAFT_PART_INSTALL}/usr/share/lintian" \
+             "${CRAFT_PART_INSTALL}/usr/share/man" \
+             "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/pkgconfig"
+      find "${CRAFT_PART_INSTALL}/usr/lib/${triplet}" -maxdepth 1 \
+        \( -name '*.a' -o -name '*.la' \
+           -o -name 'libatk-1.0.so' -o -name 'libatspi.so' \
+           -o -name 'libatk-bridge.so' \) -delete
+      test -x "${CRAFT_PART_INSTALL}/usr/libexec/at-spi-bus-launcher"
+      test -x "${CRAFT_PART_INSTALL}/usr/libexec/at-spi2-registryd"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/defaults/at-spi2/accessibility.conf"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/dbus-1/accessibility-services/org.a11y.atspi.Registry.service"
+      test -e "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/libatspi.so.0"
+      test -e "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/libatk-1.0.so.0"
+      test -e "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/libatk-bridge-2.0.so.0"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/girepository-1.0/Atspi-2.0.typelib"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/girepository-1.0/Atk-1.0.typelib"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/gi/overrides/Atspi.py"
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian
+
+  espeak-ng:
+    plugin: nil
+    build-packages:
+      - autoconf
+      - automake
+      - build-essential
+      - ca-certificates
+      - git
+      - libtool
+      - libpcaudio-dev
+      - libsonic-dev
+      - patch
+      - pkgconf
+      - python3
+    override-build: |
+      set -eu
+      triplet="${CRAFT_ARCH_TRIPLET_BUILD_FOR}"
+      src="${CRAFT_PART_BUILD}/src"
+      rm -rf "${src}"
+      python3 "${CRAFT_PROJECT_DIR}/scripts/fetch-upstream.py" \
+        espeak-ng "${src}"
+      cd "${src}"
+      # Functional Ubuntu patches carried in patches/espeak-ng/ (the
+      # build-only, docs and big-endian-only patches are not needed here).
+      for p in klatt-garbage bufsize fix-cancel th_dict espeak-stdin piper; do
+        git apply "${CRAFT_PROJECT_DIR}/patches/espeak-ng/${p}.patch"
+      done
+      ./autogen.sh
+      datadir="/usr/lib/${triplet}/espeak-ng-data"
+      ./configure \
+        --prefix=/usr \
+        --libdir="/usr/lib/${triplet}" \
+        --with-pcaudiolib \
+        --with-sonic \
+        --without-speechplayer
+      make -j"$(nproc)" DATADIR="${datadir}"
+      make install DESTDIR="${CRAFT_PART_INSTALL}" DATADIR="${datadir}"
+      # Keep the runtime library and multiarch data only, matching the
+      # removed libespeak-ng1 and espeak-ng-data packages. The CLI,
+      # headers, static/dev files and pkg-config were not staged before.
+      rm -rf "${CRAFT_PART_INSTALL}/usr/include" \
+             "${CRAFT_PART_INSTALL}/usr/share/doc" \
+             "${CRAFT_PART_INSTALL}/usr/share/lintian" \
+             "${CRAFT_PART_INSTALL}/usr/share/man" \
+             "${CRAFT_PART_INSTALL}/usr/share/vim"
+      rm -f "${CRAFT_PART_INSTALL}/usr/bin/espeak-ng" \
+            "${CRAFT_PART_INSTALL}/usr/bin/speak-ng" \
+            "${CRAFT_PART_INSTALL}/usr/bin/espeak" \
+            "${CRAFT_PART_INSTALL}/usr/bin/speak"
+      rmdir "${CRAFT_PART_INSTALL}/usr/bin" 2>/dev/null || true
+      rm -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libespeak-ng.la \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libespeak.la \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libespeak-ng.a \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libespeak.a \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libespeak-ng.so \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libespeak.so \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/pkgconfig/espeak-ng.pc"
+      rmdir "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/pkgconfig" 2>/dev/null || true
+      test -e "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/libespeak-ng.so.1"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/espeak-ng-data/en_dict"
+      so="$(find "${CRAFT_PART_INSTALL}/usr/lib/${triplet}" \
+        -maxdepth 1 -name 'libespeak-ng.so.1.*' | head -n 1)"
+      test -n "${so}"
+      grep -aq "/usr/lib/${triplet}/espeak-ng-data" "${so}"
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian
+
+  speech-dispatcher:
+    after:
+      - espeak-ng
+    plugin: nil
+    build-packages:
+      - autoconf
+      - automake
+      - autopoint
+      - build-essential
+      - ca-certificates
+      - gettext
+      - git
+      - libao-dev
+      - libasound2-dev
+      - libdotconf-dev
+      - libespeak-ng-dev
+      - libglib2.0-dev
+      - libltdl-dev
+      - libpipewire-0.3-dev
+      - libpulse-dev
+      - libsndfile1-dev
+      - libsystemd-dev
+      - libtool
+      - m4
+      - patch
+      - pkgconf
+      - python3
+      - python3-dev
+      - systemd-dev
+    override-build: |
+      set -eu
+      triplet="${CRAFT_ARCH_TRIPLET_BUILD_FOR}"
+      src="${CRAFT_PART_BUILD}/src"
+      rm -rf "${src}"
+      python3 "${CRAFT_PROJECT_DIR}/scripts/fetch-upstream.py" \
+        speech-dispatcher "${src}"
+      cd "${src}"
+      ./build.sh
+      ./configure \
+        --prefix=/usr \
+        --sysconfdir=/etc \
+        --localstatedir=/var \
+        --libdir="/usr/lib/${triplet}" \
+        --with-module-bindir='${prefix}/lib/speech-dispatcher-modules' \
+        pidpath=/run/speech-dispatcher/ \
+        --with-espeak=no \
+        --with-espeak-ng \
+        --with-pulse \
+        --with-oss=no \
+        --with-nas=no \
+        --with-flite=no \
+        --with-pico=no \
+        --with-baratinoo=no \
+        --with-kali=no \
+        --with-ibmtts=no \
+        --with-voxin=no \
+        --with-ivona=no \
+        --enable-python \
+        --disable-doc
+      make -j"$(nproc)"
+      make install DESTDIR="${CRAFT_PART_INSTALL}"
+      # Keep only the runtime payload that the staged debs used to
+      # provide. libspeechd-module0 stays staged from Resolute (design),
+      # so drop the source-built copy and all dev files.
+      rm -rf "${CRAFT_PART_INSTALL}/usr/include" \
+             "${CRAFT_PART_INSTALL}/usr/share/doc" \
+             "${CRAFT_PART_INSTALL}/usr/share/info" \
+             "${CRAFT_PART_INSTALL}/usr/share/lintian" \
+             "${CRAFT_PART_INSTALL}/usr/share/man" \
+             "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/pkgconfig"
+      rm -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libspeechd.a \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libspeechd.la \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libspeechd.so \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libspeechd_module.a \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libspeechd_module.la \
+            "${CRAFT_PART_INSTALL}/usr/lib/${triplet}"/libspeechd_module.so*
+      # Only dummy and espeak-ng are shipped; the other module binaries
+      # are not staged by the old deb set (and sd_generic/mbrola are
+      # excluded by the existing a11y-stack stage filter too).
+      rm -f "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_generic" \
+            "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_espeak-ng-mbrola" \
+            "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_espeak" \
+            "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_festival" \
+            "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_cicero" \
+            "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_openjtalk"
+      if [ -f "${CRAFT_PART_INSTALL}/usr/lib/systemd/system/speech-dispatcherd.service" ]; then
+        ln -sfn speech-dispatcherd.service \
+          "${CRAFT_PART_INSTALL}/usr/lib/systemd/system/speech-dispatcher.service"
+      fi
+      test -x "${CRAFT_PART_INSTALL}/usr/bin/speech-dispatcher"
+      test -x "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_dummy"
+      test -x "${CRAFT_PART_INSTALL}/usr/lib/speech-dispatcher-modules/sd_espeak-ng"
+      test -e "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/libspeechd.so.2"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/${triplet}/speech-dispatcher/spd_pulse.so"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/speechd/client.py"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/speechd_config/config.py"
+      test -f "${CRAFT_PART_INSTALL}/etc/speech-dispatcher/speechd.conf"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/speech-dispatcher/locale/en/emojis.dic"
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian
+      - -usr/lib/speech-dispatcher-modules/sd_generic
+      - -usr/lib/speech-dispatcher-modules/sd_espeak-ng-mbrola
+
+  orca:
+    after:
+      - at-spi2-core
+      - speech-dispatcher
+    plugin: nil
+    build-packages:
+      - build-essential
+      - ca-certificates
+      - curl
+      - gettext
+      - gir1.2-atspi-2.0
+      - gir1.2-gtk-3.0
+      - git
+      - itstool
+      - libatk-bridge2.0-dev
+      - libatspi2.0-dev
+      - libglib2.0-bin
+      - libgstreamer1.0-dev
+      - liblouis-dev
+      - meson
+      - ninja-build
+      - pkgconf
+      - python3
+      - python-gi-dev
+      - python3-brlapi
+      - python3-dasbus
+      - python3-gi
+      - python3-louis
+      - python3-speechd
+      - yelp-tools
+    override-build: |
+      set -eu
+      src="${CRAFT_PART_BUILD}/src"
+      build="${CRAFT_PART_BUILD}/build"
+      rm -rf "${src}" "${build}"
+      python3 "${CRAFT_PROJECT_DIR}/scripts/fetch-upstream.py" \
+        orca "${src}"
+      meson setup "${build}" "${src}" \
+        --prefix=/usr \
+        --libdir="lib/${CRAFT_ARCH_TRIPLET_BUILD_FOR}" \
+        -Dmathcat=false \
+        -Dpython.purelibdir=/usr/lib/python3/dist-packages \
+        -Dpython.platlibdir=/usr/lib/python3/dist-packages
+      meson compile -C "${build}"
+      DESTDIR="${CRAFT_PART_INSTALL}" meson install --no-rebuild -C "${build}"
+      # gnome.post_install() compiles the orca-only schema tree; the
+      # combined schema set is compiled by a11y-stack. Drop the partial
+      # cache so it cannot collide with the final gschemas.compiled.
+      rm -f "${CRAFT_PART_INSTALL}/usr/share/glib-2.0/schemas/gschemas.compiled" \
+            "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/icon-theme.cache"
+      test -x "${CRAFT_PART_INSTALL}/usr/bin/orca"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/orca/orca.py"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/orca/orca_platform.py"
+      test -f "${CRAFT_PART_INSTALL}/usr/lib/python3/dist-packages/orca/scripts/default.py"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/glib-2.0/schemas/org.gnome.Orca.gschema.xml"
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian
+
+  xkeyboard-config:
+    plugin: nil
+    build-packages:
+      - ca-certificates
+      - git
+      - meson
+      - ninja-build
+      - perl
+      - pkgconf
+      - python3
+    override-build: |
+      set -eu
+      src="${CRAFT_PART_BUILD}/src"
+      build="${CRAFT_PART_BUILD}/build"
+      rm -rf "${src}" "${build}"
+      python3 "${CRAFT_PROJECT_DIR}/scripts/fetch-upstream.py" \
+        xkeyboard-config "${src}"
+      meson setup "${build}" "${src}" \
+        --prefix=/usr \
+        --libdir="lib/${CRAFT_ARCH_TRIPLET_BUILD_FOR}" \
+        -Dcompat-rules=true \
+        -Dxorg-rules-symlinks=true \
+        -Dnls=false
+      meson compile -C "${build}"
+      DESTDIR="${CRAFT_PART_INSTALL}" meson install --no-rebuild -C "${build}"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/xkeyboard-config-2/rules/evdev"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/xkeyboard-config-2/rules/xorg"
+      test -L "${CRAFT_PART_INSTALL}/usr/share/X11/xkb"
+      test -f "${CRAFT_PART_INSTALL}/usr/share/pkgconfig/xkeyboard-config-2.pc"
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian
+
   a11y-stack:
+    after:
+      - at-spi2-core
+      - espeak-ng
+      - speech-dispatcher
+      - orca
+      - xkeyboard-config
     plugin: nil
     build-packages:
       # glib-compile-schemas (libglib2.0-bin on 26.04)
@@ -493,11 +843,12 @@ parts:
       # change.go:187 "existing file in the way"). The file itself is
       # generated in override-build (part-owned content; see above).
     stage-packages:
-      # --- bus payload (at-spi2-core ships at-spi-bus-launcher,
-      # at-spi2-registryd, accessibility.conf and the
-      # accessibility-services dir together, per T11 review section 3)
-      - at-spi2-core
-      - at-spi2-common
+      # at-spi2-core/at-spi2-common/gir1.2-atspi-2.0, orca, the
+      # speech-dispatcher stack, libespeak-ng1/espeak-ng-data, libspeechd2
+      # and xkb-data are now built from the lockfile in the source parts
+      # above. The packages below are the remaining Resolute support
+      # stack and the runtime libraries the removed packages used to pull
+      # transitively.
       # T14 userdb fix: the private dbus-daemon drops connections whose
       # uid it cannot resolve. Extrausers-only session users are resolved
       # through the NSS chain (base nsswitch already lists "extrausers"
@@ -531,7 +882,6 @@ parts:
       # T4 gotcha applied: everything below is explicit, because the
       # build environment's dpkg state silently skips already-installed
       # entries from transitive resolution.
-      - orca
       - python3-minimal
       - python3.14-minimal
       - libpython3.14-minimal
@@ -539,11 +889,13 @@ parts:
       - python3-gi
       - libgirepository-2.0-0
       - gir1.2-glib-2.0
-      - gir1.2-atspi-2.0
       - gir1.2-gtk-3.0
       - gir1.2-pango-1.0
       - gir1.2-wnck-3.0
       - gir1.2-gstreamer-1.0
+      # orca 50.x depended on the GStreamer good plugins for sound
+      # icons; keep them now that orca is a source part.
+      - gstreamer1.0-plugins-good
       - python3-brlapi
       - python3-louis
       - python3-cairo
@@ -551,28 +903,31 @@ parts:
       - python3-dbus
       - python3-psutil
       - python3-setproctitle
-      - python3-speechd
+      # python3-speechd (now source-built) used to pull python3-xdg.
+      - python3-xdg
       - libltdl7
       - gsettings-desktop-schemas
       - dconf-gsettings-backend
-      # --- speech payload (T4: espeak-ng-data is its own 24MB package;
-      # the espeak-ng OUTPUT MODULE is the separate
-      # speech-dispatcher-espeak-ng package; the CLI is deliberately
-      # not staged - not on stock either)
-      - speech-dispatcher
-      - speech-dispatcher-espeak-ng
-      - speech-dispatcher-audio-plugins
-      - libespeak-ng1
-      - espeak-ng-data
-      - libspeechd2
+      # --- speech/accessibility runtime libs (the removed deb payload
+      # used to pull these transitively). libspeechd-module0 stays from
+      # Resolute per the design; speech-dispatcher drops its built copy.
+      - libdotconf0
+      - libsndfile1
+      - libspeechd-module0
+      - libao4
+      - libasound2t64
+      - libpipewire-0.3-0t64
+      - libpcaudio0
+      - libsonic0
+      - libxtst6
+      - libxres1
+      - libsystemd0
+      - libdbus-1-3
       # T13 finding: the staged pulse audio output plugin dlopens
       # libpulsecommon-<ver>.so, which ships with libpulse0 (not staged
       # before); without it the espeak-ng module dies at audio init
       # ("libpulsecommon-17.0.so: cannot open shared object file").
       - libpulse0
-      # T16 finding: xkbcommon needs the XKB data (rules/evdev); the base
-      # ships none and the layout above binds it to the compiled-in path.
-      - xkb-data
       # T23 (first user-session run on thin): orca spawns xkbcomp while
       # setting up its keyboard grab; the user-session manager env has
       # no PATH reaching a host xkbcomp (the confined session snap's
@@ -621,6 +976,11 @@ parts:
       # must be compiled for GSettings users inside the snap; glib
       # resolves schemas from $XDG_DATA_DIRS/glib-2.0/schemas and the
       # orca wrapper points XDG_DATA_DIRS at $SNAP/usr/share.
+      # orca's schema now comes from the source part in $CRAFT_STAGE
+      # (a11y-stack is ordered after it), while gsettings-desktop-schemas
+      # is unpacked from this part's stage-packages into
+      # $CRAFT_PART_INSTALL. Compile the combined set and install only
+      # the resulting gschemas.compiled in this part's install dir.
       # T30 item 6 (T29 C7): suppress (never grant) orca's periodic
       # inet socket attempts. The staged orca ships braille support
       # whose BrlAPI client retries a brltty connection forever with
@@ -634,13 +994,40 @@ parts:
       # here by design: flip the compiled-in schema default instead of
       # granting network. A user db value can still re-enable braille
       # per session; with the reader off no socket is attempted at all.
+      install -d -m 0755 "$CRAFT_PART_INSTALL/usr/share/glib-2.0/schemas"
       printf '%s\n' '[org.gnome.Orca.Braille]' 'enabled=false' \
         > "$CRAFT_PART_INSTALL/usr/share/glib-2.0/schemas/50-ucd-snap-braille-off.gschema.override"
-      glib-compile-schemas "$CRAFT_PART_INSTALL/usr/share/glib-2.0/schemas"
+      schema_work="$CRAFT_PART_BUILD/schemas"
+      rm -rf "$schema_work"
+      mkdir -p "$schema_work"
+      cp -a "$CRAFT_PART_INSTALL/usr/share/glib-2.0/schemas/." "$schema_work/"
+      if [ -d "$CRAFT_STAGE/usr/share/glib-2.0/schemas" ]; then
+        cp -a "$CRAFT_STAGE/usr/share/glib-2.0/schemas/." "$schema_work/"
+      fi
+      rm -f "$schema_work/gschemas.compiled" \
+        "$CRAFT_PART_INSTALL/usr/share/glib-2.0/schemas/gschemas.compiled"
+      test -f "$schema_work/org.gnome.Orca.gschema.xml"
+      test -f "$schema_work/org.gnome.desktop.a11y.gschema.xml"
+      glib-compile-schemas "$schema_work"
+      install -m 0644 "$schema_work/gschemas.compiled" \
+        "$CRAFT_PART_INSTALL/usr/share/glib-2.0/schemas/gschemas.compiled"
     stage:
       - -usr/share/doc
       - -usr/share/man
       - -usr/share/lintian
+      # The remaining Resolute GTK/gir closure still pulls libatk,
+      # libatk-bridge, libatspi and Atk-1.0.typelib, and libxkbcommon0
+      # still pulls xkb-data. The source parts above own those files;
+      # drop the Resolute copies from this part's stage-packages so the
+      # staged tree has a single provider for each.
+      - -usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libatk-1.0.so.0*
+      - -usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libatk-bridge-2.0.so.0*
+      - -usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libatspi.so.0*
+      - -usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/girepository-1.0/Atk-1.0.typelib
+      - -usr/share/xkeyboard-config-2
+      - -usr/share/X11/xkb
+      - -usr/share/pkgconfig/xkeyboard-config-2.pc
+      - -usr/share/pkgconfig/xkeyboard-config.pc
       # E3 (T20 strace finding): speechd's server unconditionally
       # load-requests the dummy and espeak-ng-fallback modules as
       # last-resort output modules (speechd.c ~818-835), and

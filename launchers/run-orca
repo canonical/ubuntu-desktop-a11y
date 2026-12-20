@@ -1,14 +1,15 @@
 #!/bin/sh
 # App "orca" launcher.
 #
-# The deb's /usr/bin/orca has shebang #!/usr/bin/python3, which inside
+# The installed /usr/bin/orca has shebang #!/usr/bin/python3, which inside
 # the snap's mount namespace would resolve against the BASE (core26
 # ships no python). T4's host-side shebang rewrite therefore becomes a
 # wrapper fix here: exec the staged interpreter directly.
 # Env plumbing mirrors pipewire-snap's env pattern.
 
-# gi overrides (Atspi.py etc.) and orca's modules live in the staged
-# Debian dist-packages tree.
+# gi overrides (Atspi.py etc.), orca's modules and speechd's Python
+# client live in the staged dist-packages tree (the source parts install
+# into /usr/lib/python3/dist-packages too).
 export PYTHONPATH="$SNAP/usr/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
 
 # Multiarch triplet detection, mirroring run-speech-dispatcher. The snap
